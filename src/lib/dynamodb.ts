@@ -25,3 +25,10 @@ export const docClient = DynamoDBDocumentClient.from(client, {
     removeUndefinedValues: true,
   },
 });
+
+export const PRODUCTS_TABLE =
+  process.env.DYNAMODB_TABLE_NAME || "farmly_products";
+export const ORDERS_TABLE =
+  process.env.DYNAMODB_ORDERS_TABLE || "farmly_orders";
+export const REVIEWS_TABLE =
+  process.env.DYNAMODB_REVIEWS_TABLE || "farmly_reviews";
