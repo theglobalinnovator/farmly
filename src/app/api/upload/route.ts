@@ -2,16 +2,23 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 
-const region = process.env.AWS_REGION || "eu-north-1";
-const bucketName = process.env.S3_BUCKET_NAME || "farmly-produce-images-isaac";
+const region =
+  process.env.FARMLY_AWS_REGION || process.env.AWS_REGION || "eu-north-1";
+const bucketName =
+  process.env.S3_BUCKET_NAME || "farmly-produce-images-isaac";
+const accessKeyId =
+  process.env.FARMLY_AWS_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID;
+const secretAccessKey =
+  process.env.FARMLY_AWS_SECRET_ACCESS_KEY ||
+  process.env.AWS_SECRET_ACCESS_KEY;
 
 const s3Client = new S3Client({
   region,
   credentials:
-    process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY
+    accessKeyId && secretAccessKey
       ? {
-          accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-          secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+          accessKeyId,
+          secretAccessKey,
         }
       : undefined,
 });

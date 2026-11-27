@@ -3,10 +3,8 @@
 
 import React, { useState } from "react";
 import Image from "next/image";
-import { motion } from "motion/react";
 import { ArrowRight, ArrowLeft } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { supabase } from "@/lib/supabase";
 
 export default function AuthPage() {
   const { theme, setUserRole, setUserName, setVendorName } = useApp();
@@ -18,7 +16,7 @@ export default function AuthPage() {
 
   const isDark = theme === "dark";
 
-  const handleAuthSubmit = async (e: React.FormEvent) => {
+  const handleAuthSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
 
@@ -27,33 +25,12 @@ export default function AuthPage() {
     if (role === "vendor") {
       const finalVendorName = businessName || name || "Ogbomosho Commercial Farms";
       setVendorName(finalVendorName);
-
-      // Optional: Log/save vendor profile to Supabase if desired, or just proceed
-      try {
-        await supabase.from("profiles").upsert([
-          { email, name, business_name: finalVendorName, role: "vendor" }
-        ], { onConflict: 'email' });
-      } catch (err) {
-        console.error("Profile sync error:", err);
-      }
-
       window.location.href = "/vendor";
     } else {
       const finalUserName = name || "Oladimeji Isaac";
       setUserName(finalUserName);
-
-      try {
-        await supabase.from("profiles").upsert([
-          { email, name: finalUserName, role: "consumer" }
-        ], { onConflict: 'email' });
-      } catch (err) {
-        console.error("Profile sync error:", err);
-      }
-
       window.location.href = "/consumer";
     }
-    
-    setLoading(false);
   };
 
   return (
