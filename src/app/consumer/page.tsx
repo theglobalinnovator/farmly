@@ -6,16 +6,16 @@ import Image from "next/image";
 import { motion, AnimatePresence } from "motion/react";
 import { 
   Clock, ShoppingBag, Users, Heart, Star, ChevronLeft, ChevronRight, 
-  LogOut, ShoppingCart, MapPin, Truck, CheckCircle2, ShieldCheck, Search, Trash2, X, Plus, Minus, Navigation
+  LogOut, ShoppingCart, MapPin, Truck, Search, Trash2, X, Plus, Minus, Navigation
 } from "lucide-react";
 import { useApp, Product } from "../context/AppContext";
 import toast, { Toaster } from "react-hot-toast";
 
 export default function ConsumerDashboard() {
   const {
-    theme, setTheme, userName, setUserRole, products, orders, favorites, 
+    theme, userName, products, orders, favorites, 
     toggleFavorite, addToCart, cart, updateCartQuantity, removeFromCart, clearCart,
-    reviews, addReview
+    addReview, createOrder
   } = useApp();
 
   const [activeTab, setActiveTab] = useState("tracking");
@@ -28,6 +28,8 @@ export default function ConsumerDashboard() {
   // Review State
   const [newReviewText, setNewReviewText] = useState("");
   const [newReviewStars, setNewReviewStars] = useState(5);
+  const [isPublishingReview, setIsPublishingReview] = useState(false);
+  const [isCheckingOut, setIsCheckingOut] = useState(false);
 
   const [selectedClusterProduct, setSelectedClusterProduct] = useState<Product | null>(null);
   const [clusterSlots, setClusterSlots] = useState(1);
@@ -47,7 +49,7 @@ export default function ConsumerDashboard() {
             const data = await res.json();
             const city = data.address?.city || data.address?.town || data.address?.state_district || data.address?.state || "Ogbomosho Central Node";
             setConsumerLocation(city);
-          } catch (err) {
+          } catch {
             setConsumerLocation("Ogbomosho Farm Complex");
           }
         },
@@ -75,12 +77,13 @@ export default function ConsumerDashboard() {
     { id: "rating", label: "Reviews", icon: Star }
   ];
 
-  // Dynamic order manifests populated from active products if available
   const dynamicOrders = orders && orders.length > 0 ? orders : products.slice(0, 3).map((p, idx) => ({
     id: `ORD-99${idx}1`,
     items: `${p.name} x1`,
-    status: (idx === 0 ? "Processing" : idx === 1 ? "In-Transit" : "Verified") as any,
-    buyer: userName
+    status: (idx === 0 ? "Processing" : idx === 1 ? "In-Transit" : "Verified") as "Processing" | "In-Transit" | "Verified",
+    buyer: userName,
+    amount: p.price,
+    date: new Date().toISOString().split("T")[0],
   }));
 
   const handleClusterAddToCart = () => {
@@ -100,6 +103,68 @@ export default function ConsumerDashboard() {
     setClusterSlots(1);
     setCartOpen(true);
     toast.success("Cluster lot secured in basket!");
+  };
+
+  const handlePublishReview = async () => {
+    if (!newReviewText.trim()) {
+      toast.error("Please type your review before publishing.");
+      return;
+    }
+    if (isPublishingReview) return;
+
+    setIsPublishingReview(true);
+    const reviewToast = toast.loading("Saving review to DynamoDB...");
+
+    try {
+      await addReview({
+        name: userName || "Verified Buyer",
+        stars: newReviewStars,
+        comment: newReviewText.trim(),
+        date: new Date().toISOString().split("T")[0],
+      });
+      setNewReviewText("");
+      setNewReviewStars(5);
+      toast.success("Review saved to DynamoDB! Visible on landing page and vendor logs.", {
+        id: reviewToast,
+      });
+    } catch (err) {
+      console.error("Failed to publish review:", err);
+      toast.error("Could not save review. Please try again.", { id: reviewToast });
+    } finally {
+      setIsPublishingReview(false);
+    }
+  };
+
+  const handleConsumerCheckout = async () => {
+    if (!cart || cart.length === 0 || isCheckingOut) return;
+
+    setIsCheckingOut(true);
+    const checkoutToast = toast.loading("Recording order in DynamoDB...");
+    const itemsSummary = cart.map((item) => `${item.product.name} (x${item.quantity})`).join(", ");
+
+    try {
+      const savedOrder = await createOrder({
+        buyer: userName || "Consumer Buyer",
+        items: itemsSummary,
+        amount: cartTotalSum,
+        status: "Processing",
+      });
+
+      if (!savedOrder) {
+        throw new Error("Order could not be persisted");
+      }
+
+      clearCart();
+      setCartOpen(false);
+      toast.success(`Checkout Authorized! Order ${savedOrder.id} saved.`, {
+        id: checkoutToast,
+      });
+    } catch (err) {
+      console.error("Checkout error:", err);
+      toast.error("Checkout failed. Please try again.", { id: checkoutToast });
+    } finally {
+      setIsCheckingOut(false);
+    }
   };
 
   return (
@@ -381,16 +446,12 @@ export default function ConsumerDashboard() {
                   onChange={(e) => setNewReviewText(e.target.value)}
                   className="w-full p-3 rounded-xl border text-xs bg-transparent dark:border-emerald-950 outline-none" 
                 />
-                <button onClick={() => {
-                  if (!newReviewText) {
-                    toast.error("Please type your review before publishing.");
-                    return;
-                  }
-                  addReview({ name: userName, stars: newReviewStars, comment: newReviewText, date: new Date().toISOString().split('T')[0] });
-                  setNewReviewText("");
-                  toast.success("Review published successfully! Visible on landing page and vendor logs.");
-                }} className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition-all">
-                  Publish Review
+                <button
+                  disabled={isPublishingReview}
+                  onClick={handlePublishReview}
+                  className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer transition-all"
+                >
+                  {isPublishingReview ? "Publishing..." : "Publish Review"}
                 </button>
               </div>
             </div>
@@ -492,7 +553,13 @@ export default function ConsumerDashboard() {
               </div>
               <div className="pt-4 border-t dark:border-emerald-950/40 space-y-4">
                 <div className="flex justify-between items-center text-sm font-bold"><span>Subtotal:</span><span className="text-emerald-500 font-mono text-base">₦{cartTotalSum.toLocaleString()}</span></div>
-                <button disabled={cart.length === 0} onClick={() => { toast.success("Checkout Authorized Successfully!"); clearCart(); setCartOpen(false); }} className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl disabled:opacity-40 cursor-pointer">Authorize Checkout</button>
+                <button
+                  disabled={cart.length === 0 || isCheckingOut}
+                  onClick={handleConsumerCheckout}
+                  className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold text-xs rounded-xl cursor-pointer transition-all"
+                >
+                  {isCheckingOut ? "Authorizing..." : "Authorize Checkout"}
+                </button>
               </div>
             </motion.div>
           </div>

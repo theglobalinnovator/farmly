@@ -1,25 +1,26 @@
-// src/app/vendor/page.tsx
 "use client";
 
 import React, { useState } from "react";
 import Image from "next/image";
-import { motion, AnimatePresence } from "motion/react";
+import { motion } from "motion/react";
 import { 
   BarChart3, Plus, ClipboardList, MessageSquare, ChevronLeft, ChevronRight, 
-  LogOut, Trash2, MapPin, TrendingUp, CheckCircle, Flame, Search, Star, Upload, X, Edit3
+  LogOut, Trash2, MapPin, Search, Star, Upload, X, Edit3
 } from "lucide-react";
 import { useApp, Product } from "../context/AppContext";
 import toast, { Toaster } from "react-hot-toast";
 
 export default function VendorDashboard() {
   const {
-    theme, setTheme, vendorName, setUserRole, products, addProduct, updateProduct, deleteProduct,
-    orders, setOrders, monthlyRevenue, reviews
+    theme, vendorName, products, addProduct, updateProduct, deleteProduct,
+    orders, monthlyRevenue, reviews
   } = useApp();
 
   const [activeTab, setActiveTab] = useState("analytics");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [productSearch, setProductSearch] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formData, setFormData] = useState({ 
@@ -43,14 +44,48 @@ export default function VendorDashboard() {
     { id: "complaints", label: "Feedback Logs", icon: MessageSquare }
   ];
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const resetForm = () => {
+    setFormData({
+      name: "",
+      price: "",
+      location: "Ogbomosho Farm Complex",
+      description: "",
+      stockUnit: "Crate",
+      isCluster: false,
+      isFlashClearance: false,
+      eta: "24 Hours",
+      imageUrl: ""
+    });
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setFormData(prev => ({ ...prev, imageUrl: reader.result as string }));
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+
+    setIsUploadingImage(true);
+    const uploadToast = toast.loading("Uploading image to AWS S3...");
+
+    try {
+      const data = new FormData();
+      data.append("file", file);
+
+      const res = await fetch("/api/upload", {
+        method: "POST",
+        body: data,
+      });
+      const result = await res.json();
+
+      if (!res.ok) {
+        throw new Error(result?.error || "S3 upload failed");
+      }
+
+      setFormData((prev) => ({ ...prev, imageUrl: result.imageUrl }));
+      toast.success("Image uploaded to S3!", { id: uploadToast });
+    } catch (err) {
+      console.error("S3 upload error:", err);
+      toast.error(err instanceof Error ? err.message : "Upload failed", { id: uploadToast });
+    } finally {
+      setIsUploadingImage(false);
     }
   };
 
@@ -73,22 +108,26 @@ export default function VendorDashboard() {
 
   const handleCancelEdit = () => {
     setEditingId(null);
-    setFormData({ name: "", price: "", location: "Ogbomosho Farm Complex", description: "", stockUnit: "Crate", isCluster: false, isFlashClearance: false, eta: "24 Hours", imageUrl: "" });
+    resetForm();
   };
 
-  const handleVendorFormSubmit = (e: React.FormEvent) => {
+  const handleVendorFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name || !formData.price) return;
+    if (!formData.name || !formData.price || isUploadingImage) return;
 
+    setIsSubmitting(true);
     const defaultImage = "https://images.unsplash.com/photo-1592417817098-8f3d6eb26966?w=400&auto=format&fit=crop&q=60";
     const determinedTag = formData.isFlashClearance ? "distress" : formData.isCluster ? "cluster" : "standard";
+    const finalImageUrl = formData.imageUrl || defaultImage;
+    const finalPrice = Number(formData.price);
+    const finalLocation = formData.location || "Ogbomosho Farm Complex";
 
     const productPayload: Product = {
       id: editingId || "v_" + Date.now(),
       name: formData.name,
-      price: Number(formData.price),
-      image: formData.imageUrl || defaultImage,
-      location: formData.location || "Ogbomosho Farm Complex",
+      price: finalPrice,
+      image: finalImageUrl,
+      location: finalLocation,
       rating: 5.0,
       isCluster: formData.isCluster,
       clusterRemainingPercent: formData.isCluster ? 100 : undefined,
@@ -97,22 +136,65 @@ export default function VendorDashboard() {
       tag: determinedTag
     };
 
-    if (editingId) {
-      updateProduct(productPayload);
-      toast.success("Crop asset updated successfully!");
-      setEditingId(null);
-    } else {
-      addProduct(productPayload);
-      toast.success("Asset deployed to production stream catalog!");
-    }
+    try {
+      const endpoint = "/api/products";
+      const method = editingId ? "PUT" : "POST";
 
-    setFormData({ name: "", price: "", location: "Ogbomosho Farm Complex", description: "", stockUnit: "Crate", isCluster: false, isFlashClearance: false, eta: "24 Hours", imageUrl: "" });
+      const response = await fetch(endpoint, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(productPayload),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data?.error || "Failed to sync product with AWS DynamoDB");
+      }
+
+      const savedProduct: Product = data?.product ?? productPayload;
+
+      if (editingId) {
+        updateProduct(savedProduct);
+        toast.success("Crop asset updated in DynamoDB!");
+        setEditingId(null);
+      } else {
+        addProduct(savedProduct);
+        toast.success("Asset deployed live to DynamoDB!");
+      }
+
+      resetForm();
+    } catch (err) {
+      console.error("Error saving product:", err);
+      toast.error(err instanceof Error ? err.message : "Operation failed. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDeleteProduct = async (id: string) => {
+    try {
+      const response = await fetch(`/api/products?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        throw new Error(data?.error || "Failed to delete product from DynamoDB");
+      }
+
+      deleteProduct(id);
+      toast.success("Product removed");
+    } catch (err) {
+      console.error("Error deleting product:", err);
+      toast.error(err instanceof Error ? err.message : "Could not remove product.");
+    }
   };
 
   return (
     <div className={`min-h-screen flex flex-col md:flex-row transition-colors duration-300 pb-20 md:pb-0 ${isDark ? "bg-[#020b05] text-zinc-100" : "bg-zinc-50 text-zinc-900"}`}>
       <Toaster position="bottom-right" toastOptions={{ style: { background: '#020b05', color: '#fff', border: '1px solid #065f46', fontSize: '12px' } }} />
-
+      
       {/* SIDEBAR */}
       <motion.aside 
         animate={{ width: sidebarCollapsed ? 88 : 280 }}
@@ -164,7 +246,6 @@ export default function VendorDashboard() {
               </div>
             )}
           </div>
-
           <button onClick={() => { window.location.href = '/'; toast.success("Exited vendor matrix"); }} className="w-full py-2.5 rounded-xl border border-red-500/20 text-red-400 hover:bg-red-500/10 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-all">
             <LogOut className="w-3.5 h-3.5 shrink-0" />
             {!sidebarCollapsed && <span className="animate-in fade-in duration-200">Exit Dashboard</span>}
@@ -249,7 +330,6 @@ export default function VendorDashboard() {
                       <input type="text" placeholder="Crate" value={formData.stockUnit} onChange={(e) => setFormData({...formData, stockUnit: e.target.value})} className="w-full px-4 py-2.5 rounded-xl border text-sm outline-none dark:border-emerald-950 bg-emerald-950/10" />
                     </div>
                   </div>
-
                   <div>
                     <label className="block text-[10px] uppercase font-bold text-zinc-400 mb-1.5">Farm / Dispatch Location</label>
                     <div className="relative">
@@ -260,9 +340,9 @@ export default function VendorDashboard() {
 
                   <div className="space-y-2">
                     <label className="block text-[10px] uppercase font-bold text-zinc-400">Product Image (Upload from Device)</label>
-                    <label className={`flex items-center justify-center gap-2 py-3 px-4 rounded-xl border border-dashed text-xs font-bold cursor-pointer transition-all ${isDark ? "border-emerald-900 bg-emerald-950/20 hover:bg-emerald-950/40 text-emerald-400" : "border-zinc-300 bg-zinc-50 hover:bg-zinc-100 text-zinc-700"}`}>
-                      <Upload className="w-4 h-4" /> Choose File from Device
-                      <input type="file" accept="image/*" onChange={handleFileUpload} className="hidden" />
+                    <label className={`flex items-center justify-center gap-2 py-3 px-4 rounded-xl border border-dashed text-xs font-bold transition-all ${isUploadingImage ? "opacity-60 cursor-wait" : "cursor-pointer"} ${isDark ? "border-emerald-900 bg-emerald-950/20 hover:bg-emerald-950/40 text-emerald-400" : "border-zinc-300 bg-zinc-50 hover:bg-zinc-100 text-zinc-700"}`}>
+                      <Upload className="w-4 h-4" /> {isUploadingImage ? "Uploading to S3..." : "Choose File from Device"}
+                      <input type="file" accept="image/*" disabled={isUploadingImage} onChange={handleFileUpload} className="hidden" />
                     </label>
 
                     {formData.imageUrl && (
@@ -285,14 +365,17 @@ export default function VendorDashboard() {
                     </label>
                   </div>
 
-                  <button type="submit" className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 font-bold text-sm text-white shadow-md cursor-pointer transition-all">
-                    {editingId ? "Save Changes" : "Deploy Harvest Live"}
+                  <button type="submit" disabled={isSubmitting || isUploadingImage} className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 font-bold text-sm text-white shadow-md cursor-pointer transition-all disabled:opacity-50">
+                    {isUploadingImage ? "Waiting for Image Upload..." : isSubmitting ? "Saving..." : editingId ? "Save Changes" : "Deploy Harvest Live"}
                   </button>
                 </form>
               </div>
 
               <div className="lg:col-span-3 space-y-4">
-                <div className="relative"><Search className="absolute inset-y-0 left-4 my-auto h-4 w-4 text-zinc-500" /><input type="text" placeholder="Search product indices..." value={productSearch} onChange={(e) => setProductSearch(e.target.value)} className="w-full rounded-xl border py-3 pl-11 pr-4 text-xs outline-none dark:border-emerald-950 bg-emerald-950/10" /></div>
+                <div className="relative">
+                  <Search className="absolute inset-y-0 left-4 my-auto h-4 w-4 text-zinc-500" />
+                  <input type="text" placeholder="Search product indices..." value={productSearch} onChange={(e) => setProductSearch(e.target.value)} className="w-full rounded-xl border py-3 pl-11 pr-4 text-xs outline-none dark:border-emerald-950 bg-emerald-950/10" />
+                </div>
                 <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
                   {products.filter(p => p.name.toLowerCase().includes(productSearch.toLowerCase())).map((p) => (
                     <div key={p.id} className={`p-4 border rounded-2xl flex items-center justify-between gap-4 ${editingId === p.id ? "border-emerald-500 bg-emerald-500/5" : isDark ? "bg-[#031206]/30 border-emerald-950/50" : "bg-white border-zinc-200"}`}>
@@ -311,7 +394,7 @@ export default function VendorDashboard() {
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
                         <button onClick={() => handleStartEdit(p)} className="p-2 text-zinc-400 hover:text-emerald-400 rounded-xl transition-all cursor-pointer"><Edit3 className="w-4 h-4" /></button>
-                        <button onClick={() => { deleteProduct(p.id); toast.success("Product removed"); }} className="p-2 text-zinc-400 hover:text-red-400 rounded-xl transition-all cursor-pointer"><Trash2 className="w-4 h-4" /></button>
+                        <button onClick={() => handleDeleteProduct(p.id)} className="p-2 text-zinc-400 hover:text-red-400 rounded-xl transition-all cursor-pointer"><Trash2 className="w-4 h-4" /></button>
                       </div>
                     </div>
                   ))}

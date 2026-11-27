@@ -1,14 +1,14 @@
-// src/app/page.tsx
 "use client";
 
 import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import { motion, AnimatePresence } from "motion/react";
 import { 
-  Sun, Moon, Search, ShoppingCart, User, LogOut, ArrowRight, ArrowLeft,
-  MapPin, Star, Shield, Users, Layers, TrendingUp, Sparkles, X, 
-  ArrowLeftRight, LayoutDashboard, Mail, Globe, ShieldCheck, Trash2, SlidersHorizontal, Navigation, Heart
+  Sun, Moon, Search, ShoppingCart, LogOut, ArrowRight,
+  MapPin, Star, Shield, Users, Layers, Sparkles, X, 
+  ArrowLeftRight, LayoutDashboard, Globe, ShieldCheck, Trash2, Heart
 } from "lucide-react";
+import toast, { Toaster } from "react-hot-toast";
 import { useApp, Product } from "./context/AppContext";
 
 function RotatingTypingText() {
@@ -68,13 +68,14 @@ export default function Home() {
     theme, setTheme, userRole, setUserRole, userName, vendorName, setVendorName,
     showVendorLoginModal, setShowVendorLoginModal, products,
     cart, addToCart, removeFromCart, updateCartQuantity, clearCart, favorites, toggleFavorite,
-    reviews
+    reviews, createOrder
   } = useApp();
 
   const [mounted, setMounted] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [howItWorksIndex, setHowItWorksIndex] = useState(0);
+  const [isCheckingOut, setIsCheckingOut] = useState(false);
 
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState("");
@@ -126,10 +127,50 @@ export default function Home() {
       return;
     }
     addToCart(p);
+    toast.success(`${p.name} added to basket`);
+  };
+
+  const handleAuthorizeCheckout = async () => {
+    if (!cart || cart.length === 0 || isCheckingOut) return;
+
+    setIsCheckingOut(true);
+    const loadingToast = toast.loading("Authorizing checkout & syncing to DynamoDB...");
+
+    const itemsSummary = cart
+      .map((item) => `${item.product.name} (x${item.quantity})`)
+      .join(", ");
+
+    try {
+      const savedOrder = await createOrder({
+        buyer: userName || "Consumer Buyer",
+        items: itemsSummary,
+        amount: cartTotalSum,
+        status: "Processing",
+      });
+
+      if (!savedOrder) {
+        throw new Error("Order could not be saved to DynamoDB");
+      }
+
+      clearCart();
+      setCartOpen(false);
+      toast.success(`Checkout Authorized! Order ${savedOrder.id} saved.`, {
+        id: loadingToast,
+      });
+    } catch (error) {
+      console.error("Checkout error:", error);
+      toast.error(
+        error instanceof Error ? error.message : "Checkout failed. Please try again.",
+        { id: loadingToast }
+      );
+    } finally {
+      setIsCheckingOut(false);
+    }
   };
 
   return (
     <div className={`min-h-screen flex flex-col overflow-x-hidden transition-all duration-300 antialiased font-sans ${isDark ? "bg-[#020b05] text-zinc-100" : "bg-zinc-50/70 text-zinc-900"}`}>
+      <Toaster position="bottom-right" toastOptions={{ style: { background: '#020b05', color: '#fff', border: '1px solid #065f46', fontSize: '12px' } }} />
 
       {/* STICKY MASTER HEADER NAVBAR */}
       <nav className={`border-b sticky top-0 z-50 transition-colors backdrop-blur-xl ${isDark ? "border-emerald-900/30 bg-[#020b05]/90" : "border-zinc-200/80 bg-white/90"}`}>
@@ -510,7 +551,7 @@ export default function Home() {
             <p className="text-xs text-zinc-400">Receive weekly wholesale yield pricing reports.</p>
             <div className="flex gap-2 pt-1">
               <input type="email" placeholder="business@domain.com" className="flex-1 p-2.5 rounded-xl border text-xs bg-transparent dark:border-emerald-950/80 outline-none" />
-              <button onClick={() => alert("Subscribed successfully!")} className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer transition-all">Join</button>
+              <button onClick={() => toast.success("Subscribed to freshness reports!")} className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer transition-all">Join</button>
             </div>
           </div>
         </div>
@@ -606,7 +647,9 @@ export default function Home() {
               </div>
               <div className={`pt-4 border-t space-y-4 ${isDark ? "border-emerald-950/40" : "border-zinc-200"}`}>
                 <div className="flex justify-between items-center text-sm font-bold"><span>Subtotal Amount:</span><span className="text-emerald-500 font-bricolage text-lg font-black font-mono">₦{cartTotalSum.toLocaleString()}</span></div>
-                <button disabled={!cart || cart.length === 0} onClick={() => { alert("Checkout Authorized!"); clearCart(); setCartOpen(false); }} className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl disabled:opacity-40 cursor-pointer transition-all">Authorize Checkout Transaction</button>
+                <button disabled={!cart || cart.length === 0 || isCheckingOut} onClick={handleAuthorizeCheckout} className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl disabled:opacity-40 cursor-pointer transition-all">
+                  {isCheckingOut ? "Authorizing..." : "Authorize Checkout Transaction"}
+                </button>
               </div>
             </motion.div>
           </div>

@@ -6,6 +6,7 @@ import Image from "next/image";
 import { motion } from "motion/react";
 import { ArrowRight, ArrowLeft } from "lucide-react";
 import { useApp } from "../context/AppContext";
+import { supabase } from "@/lib/supabase";
 
 export default function AuthPage() {
   const { theme, setUserRole, setUserName, setVendorName } = useApp();
@@ -13,20 +14,46 @@ export default function AuthPage() {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [businessName, setBusinessName] = useState("");
+  const [loading, setLoading] = useState(false);
 
   const isDark = theme === "dark";
 
-  const handleAuthSubmit = (e: React.FormEvent) => {
+  const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLoading(true);
+
     setUserRole(role);
 
     if (role === "vendor") {
-      setVendorName(businessName || name || "Ogbomosho Commercial Farms");
+      const finalVendorName = businessName || name || "Ogbomosho Commercial Farms";
+      setVendorName(finalVendorName);
+
+      // Optional: Log/save vendor profile to Supabase if desired, or just proceed
+      try {
+        await supabase.from("profiles").upsert([
+          { email, name, business_name: finalVendorName, role: "vendor" }
+        ], { onConflict: 'email' });
+      } catch (err) {
+        console.error("Profile sync error:", err);
+      }
+
       window.location.href = "/vendor";
     } else {
-      setUserName(name || "Oladimeji Isaac");
+      const finalUserName = name || "Oladimeji Isaac";
+      setUserName(finalUserName);
+
+      try {
+        await supabase.from("profiles").upsert([
+          { email, name: finalUserName, role: "consumer" }
+        ], { onConflict: 'email' });
+      } catch (err) {
+        console.error("Profile sync error:", err);
+      }
+
       window.location.href = "/consumer";
     }
+    
+    setLoading(false);
   };
 
   return (
@@ -110,9 +137,10 @@ export default function AuthPage() {
 
             <button 
               type="submit" 
-              className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition-all cursor-pointer flex items-center justify-center gap-2 mt-2"
+              disabled={loading}
+              className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition-all cursor-pointer flex items-center justify-center gap-2 mt-2 disabled:opacity-50"
             >
-              Authorize Terminal Access <ArrowRight className="w-4 h-4" />
+              {loading ? "Authorizing..." : "Authorize Terminal Access"} <ArrowRight className="w-4 h-4" />
             </button>
           </form>
         </div>

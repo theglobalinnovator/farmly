@@ -1,4 +1,3 @@
-// src/app/context/AppContext.tsx
 "use client";
 
 import React, { createContext, useContext, useState, useEffect } from "react";
@@ -23,6 +22,7 @@ export interface CartItem {
 }
 
 export interface Review {
+  id?: string;
   name: string;
   stars: number;
   comment: string;
@@ -57,6 +57,8 @@ interface AppContextType {
   showVendorLoginModal: boolean;
   setShowVendorLoginModal: (show: boolean) => void;
   products: Product[];
+  isLoadingProducts: boolean;
+  refreshProducts: () => Promise<void>;
   addProduct: (product: Product) => void;
   updateProduct: (product: Product) => void;
   deleteProduct: (id: string) => void;
@@ -68,12 +70,13 @@ interface AppContextType {
   globalSearch: string;
   setGlobalSearch: (search: string) => void;
   reviews: Review[];
-  addReview: (review: Review) => void;
+  addReview: (review: Review) => Promise<void>;
   showAuthModal: boolean;
   setShowAuthModal: (show: boolean) => void;
   monthlyRevenue: MonthlyRevenue[];
   orders: OrderTrack[];
   setOrders: React.Dispatch<React.SetStateAction<OrderTrack[]>>;
+  createOrder: (order: Omit<OrderTrack, "id" | "date"> & { id?: string; date?: string }) => Promise<OrderTrack | null>;
   favorites: string[];
   toggleFavorite: (id: string) => void;
 }
@@ -90,6 +93,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [globalSearch, setGlobalSearch] = useState("");
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
+  const [isLoadingProducts, setIsLoadingProducts] = useState(true);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
 
@@ -102,8 +106,52 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     { month: "Jun", amount: 1840000 },
   ]);
 
-  // Starts empty so orders dynamically reflect your actual website inventory/checkouts
-  const [orders, setOrders] = useState<OrderTrack[]>([]);
+  const [orders, setOrdersState] = useState<OrderTrack[]>([]);
+
+  const refreshProducts = async () => {
+    setIsLoadingProducts(true);
+    try {
+      const response = await fetch("/api/products", { cache: "no-store" });
+      if (!response.ok) throw new Error(`Failed to fetch products (${response.status})`);
+      const data = await response.json();
+      if (Array.isArray(data.products)) {
+        setProducts(data.products);
+        localStorage.setItem("farmly_products", JSON.stringify(data.products));
+      }
+    } catch (error) {
+      console.error("Error loading products from DynamoDB:", error);
+    } finally {
+      setIsLoadingProducts(false);
+    }
+  };
+
+  const refreshOrders = async () => {
+    try {
+      const response = await fetch("/api/orders", { cache: "no-store" });
+      if (!response.ok) throw new Error(`Failed to fetch orders (${response.status})`);
+      const data = await response.json();
+      if (Array.isArray(data.orders)) {
+        setOrdersState(data.orders);
+        localStorage.setItem("farmly_orders", JSON.stringify(data.orders));
+      }
+    } catch (error) {
+      console.error("Error loading orders from DynamoDB:", error);
+    }
+  };
+
+  const refreshReviews = async () => {
+    try {
+      const response = await fetch("/api/reviews", { cache: "no-store" });
+      if (!response.ok) throw new Error(`Failed to fetch reviews (${response.status})`);
+      const data = await response.json();
+      if (Array.isArray(data.reviews)) {
+        setReviews(data.reviews);
+        localStorage.setItem("farmly_reviews", JSON.stringify(data.reviews));
+      }
+    } catch (error) {
+      console.error("Error loading reviews from DynamoDB:", error);
+    }
+  };
 
   useEffect(() => {
     const savedTheme = localStorage.getItem("farmly_theme") || "dark";
@@ -120,7 +168,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (savedRole) setUserRoleState(savedRole);
     if (savedName) setUserNameState(savedName);
     if (savedVendorName) setVendorNameState(savedVendorName);
-    
+
     if (savedFavs) {
       try { setFavorites(JSON.parse(savedFavs)); } catch (e) { console.error(e); }
     }
@@ -131,18 +179,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try { setReviews(JSON.parse(savedReviews)); } catch (e) { console.error(e); }
     }
     if (savedOrders) {
-      try { setOrders(JSON.parse(savedOrders)); } catch (e) { console.error(e); }
+      try { setOrdersState(JSON.parse(savedOrders)); } catch (e) { console.error(e); }
     }
-
     if (savedProducts) {
       try {
         setProducts(JSON.parse(savedProducts));
-      } catch (e) {
+      } catch {
         setProducts([]);
       }
-    } else {
-      setProducts([]);
     }
+
+    // Sync products, orders, and reviews from AWS DynamoDB
+    refreshProducts();
+    refreshOrders();
+    refreshReviews();
   }, []);
 
   const setTheme = (newTheme: string) => {
@@ -229,11 +279,75 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const addReview = (newReview: Review) => {
+  const addReview = async (newReview: Review) => {
+    // Optimistically update UI right away
     setReviews((prev) => {
       const updated = [newReview, ...prev];
       localStorage.setItem("farmly_reviews", JSON.stringify(updated));
       return updated;
+    });
+
+    try {
+      const res = await fetch("/api/reviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newReview),
+      });
+      const data = await res.json();
+      if (res.ok && data?.review) {
+        setReviews((prev) => {
+          const synced = prev.map((r, i) => (i === 0 ? data.review : r));
+          localStorage.setItem("farmly_reviews", JSON.stringify(synced));
+          return synced;
+        });
+      }
+    } catch (error) {
+      console.error("Failed to save review to DynamoDB:", error);
+    }
+  };
+
+  const createOrder = async (
+    orderInput: Omit<OrderTrack, "id" | "date"> & { id?: string; date?: string }
+  ): Promise<OrderTrack | null> => {
+    try {
+      const res = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(orderInput),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "Failed to create order");
+
+      const savedOrder: OrderTrack = data.order;
+      setOrdersState((prev) => {
+        const next = [savedOrder, ...prev];
+        localStorage.setItem("farmly_orders", JSON.stringify(next));
+        return next;
+      });
+      return savedOrder;
+    } catch (error) {
+      console.error("Error creating order in DynamoDB:", error);
+      return null;
+    }
+  };
+
+  const setOrders: React.Dispatch<React.SetStateAction<OrderTrack[]>> = (action) => {
+    setOrdersState((prev) => {
+      const next = typeof action === "function" ? action(prev) : action;
+      localStorage.setItem("farmly_orders", JSON.stringify(next));
+
+      // Automatically persist newly added orders when existing components call setOrders([newOrder, ...prev])
+      const prevIds = new Set(prev.map((o) => o.id));
+      const newlyAdded = next.filter((o) => !prevIds.has(o.id));
+      for (const order of newlyAdded) {
+        fetch("/api/orders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(order),
+        }).catch((err) => console.error("Error syncing order to DynamoDB:", err));
+      }
+
+      return next;
     });
   };
 
@@ -251,6 +365,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showVendorLoginModal,
         setShowVendorLoginModal,
         products,
+        isLoadingProducts,
+        refreshProducts,
         addProduct,
         updateProduct,
         deleteProduct,
@@ -267,13 +383,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setShowAuthModal,
         monthlyRevenue,
         orders,
-        setOrders: (action) => {
-          setOrders((prev) => {
-            const next = typeof action === "function" ? action(prev) : action;
-            localStorage.setItem("farmly_orders", JSON.stringify(next));
-            return next;
-          });
-        },
+        setOrders,
+        createOrder,
         favorites,
         toggleFavorite: (id) => {
           setFavorites((prev) => {
