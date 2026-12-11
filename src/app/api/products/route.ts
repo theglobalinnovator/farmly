@@ -1,8 +1,11 @@
+// src/app/api/products/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import { ScanCommand, PutCommand, DeleteCommand } from "@aws-sdk/lib-dynamodb";
+import { ScanCommand, PutCommand, DeleteCommand, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { docClient, PRODUCTS_TABLE } from "@/lib/dynamodb";
+import { requireUser } from "@/lib/guard";
 
+// Anyone can browse products
 export async function GET() {
   try {
     const result = await docClient.send(
@@ -23,7 +26,11 @@ export async function GET() {
   }
 }
 
+// Only sellers can add products
 export async function POST(req: NextRequest) {
+  const auth = await requireUser("vendor");
+  if ("error" in auth) return auth.error;
+
   try {
     const body = await req.json();
 
@@ -35,7 +42,8 @@ export async function POST(req: NextRequest) {
     }
 
     const item = {
-      id: body.id ? String(body.id) : `v_${crypto.randomUUID()}`,
+      // The server picks the id, so nobody can overwrite another shop's product by sending its id
+      id: `v_${crypto.randomUUID()}`,
       name: String(body.name).trim(),
       price: Number(body.price),
       image: String(body.image || "").trim(),
@@ -48,6 +56,8 @@ export async function POST(req: NextRequest) {
       description: String(body.description || "").trim(),
       stockUnit: String(body.stockUnit || "Crate").trim(),
       tag: body.tag || "standard",
+      vendorId: auth.profile.userId,
+      vendorName: auth.profile.farmName || auth.profile.name,
       updatedAt: new Date().toISOString(),
     };
 
@@ -68,7 +78,11 @@ export async function POST(req: NextRequest) {
   }
 }
 
+// Only the seller who owns the product can change it
 export async function PUT(req: NextRequest) {
+  const auth = await requireUser("vendor");
+  if ("error" in auth) return auth.error;
+
   try {
     const body = await req.json();
 
@@ -77,6 +91,17 @@ export async function PUT(req: NextRequest) {
         { error: "Product id, name, and valid price are required" },
         { status: 400 }
       );
+    }
+
+    const existing = await docClient.send(
+      new GetCommand({ TableName: PRODUCTS_TABLE, Key: { id: String(body.id) } })
+    );
+    if (!existing.Item) {
+      return NextResponse.json({ error: "We couldn't find that product." }, { status: 404 });
+    }
+    // Products added before this update have no owner yet. The first seller to edit one claims it.
+    if (existing.Item.vendorId && existing.Item.vendorId !== auth.profile.userId) {
+      return NextResponse.json({ error: "This product belongs to another shop." }, { status: 403 });
     }
 
     const updatedItem = {
@@ -93,6 +118,8 @@ export async function PUT(req: NextRequest) {
       description: String(body.description || "").trim(),
       stockUnit: String(body.stockUnit || "Crate").trim(),
       tag: body.tag || "standard",
+      vendorId: existing.Item.vendorId ?? auth.profile.userId,
+      vendorName: existing.Item.vendorName ?? (auth.profile.farmName || auth.profile.name),
       updatedAt: new Date().toISOString(),
     };
 
@@ -113,7 +140,11 @@ export async function PUT(req: NextRequest) {
   }
 }
 
+// Only the seller who owns the product can delete it
 export async function DELETE(req: NextRequest) {
+  const auth = await requireUser("vendor");
+  if ("error" in auth) return auth.error;
+
   try {
     const { searchParams } = new URL(req.url);
     let id = searchParams.get("id");
@@ -125,6 +156,13 @@ export async function DELETE(req: NextRequest) {
 
     if (!id) {
       return NextResponse.json({ error: "Product id is required" }, { status: 400 });
+    }
+
+    const existing = await docClient.send(
+      new GetCommand({ TableName: PRODUCTS_TABLE, Key: { id } })
+    );
+    if (existing.Item?.vendorId && existing.Item.vendorId !== auth.profile.userId) {
+      return NextResponse.json({ error: "This product belongs to another shop." }, { status: 403 });
     }
 
     await docClient.send(

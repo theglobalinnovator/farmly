@@ -1,40 +1,140 @@
 @import "tailwindcss";
 
-@theme {
-  --font-sans: var(--font-inter), sans-serif;
-  --font-display: var(--font-bricolage), sans-serif;
+/* Dark mode follows the `dark` class on <html> (set from the app's theme), not the OS setting */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ─── FARMLY TOKENS ───────────────────────────────────────────
+   Taken from the logo: harvest amber #F59E0B on sprout #F9FFE4.
+   Field green is the ink/accent; leaf = fresh/success; chili = rescue deals & errors. */
+:root {
+  --canvas: #f9ffe4;        /* sprout: page background */
+  --surface: #ffffff;       /* cards, sheets */
+  --surface-2: #eef7d2;     /* subtle panels, inputs */
+  --ink: #12402b;           /* field green: headings & body text */
+  --muted: #4f6b58;         /* secondary text */
+  --line: #d9e8b8;          /* borders */
+  --harvest: #f59e0b;       /* primary brand */
+  --harvest-deep: #b45309;  /* amber text/links on light backgrounds */
+  --leaf: #2f8f4e;
+  --chili: #d4432a;
+  --on-harvest: #12402b;    /* text on amber buttons */
+  --scroll-track: #eef7d2;
 }
 
-/* Global Typography Controls */
-h1, h2, h3, h4, h5, h6, .font-display {
-  font-family: var(--font-bricolage), sans-serif !important;
+.dark {
+  --canvas: #0f2a1c;        /* deep forest */
+  --surface: #163726;
+  --surface-2: #1d4430;
+  --ink: #f2f8dc;
+  --muted: #a9c2a8;
+  --line: #2a5640;
+  --harvest: #f59e0b;
+  --harvest-deep: #fbbf4c;  /* lighter amber reads better on dark */
+  --leaf: #5cc27c;
+  --chili: #f0674c;
+  --on-harvest: #12402b;
+  --scroll-track: #0f2a1c;
 }
 
-html {
-  scroll-behavior: smooth;
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-harvest: var(--harvest);
+  --color-harvest-deep: var(--harvest-deep);
+  --color-leaf: var(--leaf);
+  --color-chili: var(--chili);
+  --color-on-harvest: var(--on-harvest);
+
+  /* Static brand colours (same in both modes), e.g. for illustrations */
+  --color-field: #12402b;
+  --color-sprout: #f9ffe4;
+
+  --font-sans: var(--font-figtree), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
+
+  /* Radius scale by hierarchy, not one radius for everything */
+  --radius-chip: 999px;
+  --radius-card: 1.75rem;
+  --radius-sheet: 2rem;
+
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* ─── CUSTOMIZED GREEN SCROLLBAR ENGINE ─── */
-::-webkit-scrollbar {
-  width: 10px !important;
-  height: 10px !important;
+@layer base {
+  html {
+    background: var(--canvas);
+    color: var(--ink);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    min-height: 100dvh;
+    font-family: var(--font-sans);
+    text-rendering: optimizeLegibility;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  /* Visible keyboard focus everywhere */
+  :focus-visible {
+    outline: 3px solid var(--harvest);
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+
+  ::selection {
+    background: var(--harvest);
+    color: var(--on-harvest);
+  }
+
+  /* iOS: stop inputs zooming the page on focus */
+  input, select, textarea {
+    font-size: max(16px, 1em);
+  }
 }
 
-::-webkit-scrollbar-track {
-  background: #020b05 !important;
+/* ─── SCROLLBAR (themed) ─── */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--scroll-track); }
+::-webkit-scrollbar-thumb { background: var(--harvest); border-radius: 999px; border: 2px solid var(--scroll-track); }
+::-webkit-scrollbar-thumb:hover { background: var(--harvest-deep); }
+* { scrollbar-width: thin; scrollbar-color: var(--harvest) var(--scroll-track); }
+
+/* Utility to hide scrollbars on horizontal carousels / chip rows */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
 }
 
-::-webkit-scrollbar-thumb {
-  background: #059669 !important; /* Emerald Green */
-  border-radius: 9999px !important;
+/* Safe-area padding for phones with notches / home bars (used by the mobile tab bar) */
+@utility pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: #10b981 !important; /* Brighter Green on Hover */
-}
+/* ─── LENIS SMOOTH SCROLL ─── */
+html.lenis, html.lenis body { height: auto; }
+.lenis.lenis-smooth { scroll-behavior: auto !important; }
+.lenis.lenis-smooth [data-lenis-prevent] { overscroll-behavior: contain; }
+.lenis.lenis-stopped { overflow: hidden; }
 
-/* Firefox Support - Fixed asterisk selector instead of dash */
-* {
-  scrollbar-width: thin !important;
-  scrollbar-color: #059669 #020b05 !important;
+/* ─── REDUCED MOTION ─── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 
 export interface Product {
   id: string;
@@ -45,6 +45,15 @@ export interface OrderTrack {
 
 type UserRole = "guest" | "consumer" | "vendor";
 
+/** The logged-in person, as returned by /api/auth/me and /api/auth/login */
+export interface SessionUser {
+  id: string;
+  email: string;
+  name: string;
+  role: "consumer" | "vendor";
+  farmName?: string;
+}
+
 interface AppContextType {
   theme: string;
   setTheme: (theme: string) => void;
@@ -54,6 +63,13 @@ interface AppContextType {
   setUserName: (name: string) => void;
   vendorName: string;
   setVendorName: (name: string) => void;
+  userId: string;
+  userEmail: string;
+  /** true until the first "who am I?" check finishes */
+  isAuthLoading: boolean;
+  setSessionUser: (user: SessionUser | null) => void;
+  refreshSession: () => Promise<void>;
+  logout: () => Promise<void>;
   showVendorLoginModal: boolean;
   setShowVendorLoginModal: (show: boolean) => void;
   products: Product[];
@@ -84,10 +100,14 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState("dark");
+  const [theme, setThemeState] = useState("light");
+  // PHASE 2: who is logged in now comes from the server session (cookies), not localStorage
   const [userRole, setUserRoleState] = useState<UserRole>("guest");
-  const [userName, setUserNameState] = useState("Oladimeji Isaac");
+  const [userName, setUserNameState] = useState("");
   const [vendorName, setVendorNameState] = useState("");
+  const [userId, setUserId] = useState("");
+  const [userEmail, setUserEmail] = useState("");
+  const [isAuthLoading, setIsAuthLoading] = useState(true);
   const [showVendorLoginModal, setShowVendorLoginModal] = useState(false);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [globalSearch, setGlobalSearch] = useState("");
@@ -107,6 +127,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   ]);
 
   const [orders, setOrdersState] = useState<OrderTrack[]>([]);
+
+  // ─── SESSION ───
+  const setSessionUser = useCallback((user: SessionUser | null) => {
+    if (user) {
+      setUserRoleState(user.role);
+      setUserNameState(user.name);
+      setVendorNameState(user.farmName ?? "");
+      setUserId(user.id);
+      setUserEmail(user.email);
+    } else {
+      setUserRoleState("guest");
+      setUserNameState("");
+      setVendorNameState("");
+      setUserId("");
+      setUserEmail("");
+      setOrdersState([]); // never keep one person's orders on screen for the next
+    }
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/me", { cache: "no-store" });
+      const data = await res.json();
+      setSessionUser(data?.user ?? null);
+    } catch (error) {
+      console.error("Could not check login status:", error);
+      setSessionUser(null);
+    } finally {
+      setIsAuthLoading(false);
+    }
+  }, [setSessionUser]);
+
+  const logout = useCallback(async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch (error) {
+      console.error("Logout request failed:", error);
+    }
+    setSessionUser(null);
+  }, [setSessionUser]);
 
   const refreshProducts = async () => {
     setIsLoadingProducts(true);
@@ -132,7 +192,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const data = await response.json();
       if (Array.isArray(data.orders)) {
         setOrdersState(data.orders);
-        localStorage.setItem("farmly_orders", JSON.stringify(data.orders));
       }
     } catch (error) {
       console.error("Error loading orders from DynamoDB:", error);
@@ -154,20 +213,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
-    const savedTheme = localStorage.getItem("farmly_theme") || "dark";
-    const savedRole = localStorage.getItem("farmly_role") as UserRole;
-    const savedName = localStorage.getItem("farmly_name");
-    const savedVendorName = localStorage.getItem("farmly_vendor_name");
+    const savedTheme = localStorage.getItem("farmly_theme") || "light";
     const savedCart = localStorage.getItem("farmly_cart");
     const savedProducts = localStorage.getItem("farmly_products");
     const savedFavs = localStorage.getItem("farmly_favs");
     const savedReviews = localStorage.getItem("farmly_reviews");
-    const savedOrders = localStorage.getItem("farmly_orders");
+
+    // Old fake-login values are no longer used: clean them up
+    localStorage.removeItem("farmly_role");
+    localStorage.removeItem("farmly_name");
+    localStorage.removeItem("farmly_vendor_name");
+    localStorage.removeItem("farmly_orders"); // orders are private now, so they are no longer cached
 
     setThemeState(savedTheme);
-    if (savedRole) setUserRoleState(savedRole);
-    if (savedName) setUserNameState(savedName);
-    if (savedVendorName) setVendorNameState(savedVendorName);
 
     if (savedFavs) {
       try { setFavorites(JSON.parse(savedFavs)); } catch (e) { console.error(e); }
@@ -178,9 +236,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (savedReviews) {
       try { setReviews(JSON.parse(savedReviews)); } catch (e) { console.error(e); }
     }
-    if (savedOrders) {
-      try { setOrdersState(JSON.parse(savedOrders)); } catch (e) { console.error(e); }
-    }
     if (savedProducts) {
       try {
         setProducts(JSON.parse(savedProducts));
@@ -189,31 +244,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    // Sync products, orders, and reviews from AWS DynamoDB
+    // Who is logged in? Then sync products, orders and reviews from AWS DynamoDB
+    refreshSession();
     refreshProducts();
-    refreshOrders();
     refreshReviews();
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Orders belong to a person, so load them once we know who is logged in (and again after login or logout)
+  useEffect(() => {
+    if (isAuthLoading) return;
+    refreshOrders();
+  }, [isAuthLoading, userId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keeps the `dark` class on <html> in sync with the theme
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  }, [theme]);
 
   const setTheme = (newTheme: string) => {
     setThemeState(newTheme);
     localStorage.setItem("farmly_theme", newTheme);
   };
 
-  const setUserRole = (role: UserRole) => {
-    setUserRoleState(role);
-    localStorage.setItem("farmly_role", role);
-  };
-
-  const setUserName = (name: string) => {
-    setUserNameState(name);
-    localStorage.setItem("farmly_name", name);
-  };
-
-  const setVendorName = (name: string) => {
-    setVendorNameState(name);
-    localStorage.setItem("farmly_vendor_name", name);
-  };
+  // These three only change what the screen shows. The real role comes from the server session.
+  const setUserRole = (role: UserRole) => setUserRoleState(role);
+  const setUserName = (name: string) => setUserNameState(name);
+  const setVendorName = (name: string) => setVendorNameState(name);
 
   const addProduct = (newProduct: Product) => {
     setProducts((prev) => {
@@ -319,11 +375,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) throw new Error(data?.error || "Failed to create order");
 
       const savedOrder: OrderTrack = data.order;
-      setOrdersState((prev) => {
-        const next = [savedOrder, ...prev];
-        localStorage.setItem("farmly_orders", JSON.stringify(next));
-        return next;
-      });
+      setOrdersState((prev) => [savedOrder, ...prev]);
       return savedOrder;
     } catch (error) {
       console.error("Error creating order in DynamoDB:", error);
@@ -334,7 +386,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const setOrders: React.Dispatch<React.SetStateAction<OrderTrack[]>> = (action) => {
     setOrdersState((prev) => {
       const next = typeof action === "function" ? action(prev) : action;
-      localStorage.setItem("farmly_orders", JSON.stringify(next));
 
       // Automatically persist newly added orders when existing components call setOrders([newOrder, ...prev])
       const prevIds = new Set(prev.map((o) => o.id));
@@ -362,6 +413,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setUserName,
         vendorName,
         setVendorName,
+        userId,
+        userEmail,
+        isAuthLoading,
+        setSessionUser,
+        refreshSession,
+        logout,
         showVendorLoginModal,
         setShowVendorLoginModal,
         products,
