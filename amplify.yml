@@ -1,0 +1,21 @@
+# amplify.yml  (project root, next to package.json)
+# Amplify only passes environment variables to the BUILD. The Next.js server that runs
+# your API routes can't see them unless they're written into .env.production first.
+version: 1
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - npm ci
+    build:
+      commands:
+        - env | grep -E '^(FARMLY_|COGNITO_|DYNAMODB_|S3_)' >> .env.production
+        - npm run build
+  artifacts:
+    baseDirectory: .next
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - .next/cache/**/*
+      - node_modules/**/*

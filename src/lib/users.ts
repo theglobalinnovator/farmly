@@ -1,10 +1,6 @@
 // src/lib/users.ts  (server only)
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
-
-const doc = DynamoDBDocumentClient.from(new DynamoDBClient({ region: process.env.AWS_REGION }), {
-  marshallOptions: { removeUndefinedValues: true },
-});
+import { GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { docClient } from "./dynamodb";
 
 const TABLE = process.env.DYNAMODB_USERS_TABLE || "farmly_users";
 
@@ -36,10 +32,10 @@ export const toPublicUser = (p: UserProfile): PublicUser => ({
 });
 
 export async function getProfile(userId: string): Promise<UserProfile | null> {
-  const res = await doc.send(new GetCommand({ TableName: TABLE, Key: { userId } }));
+  const res = await docClient.send(new GetCommand({ TableName: TABLE, Key: { userId } }));
   return (res.Item as UserProfile) ?? null;
 }
 
 export async function putProfile(profile: UserProfile) {
-  await doc.send(new PutCommand({ TableName: TABLE, Item: profile }));
+  await docClient.send(new PutCommand({ TableName: TABLE, Item: profile }));
 }

@@ -1,9 +1,9 @@
 // src/lib/cognito.ts  (server only)
 import { CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
 import { CognitoJwtVerifier } from "aws-jwt-verify";
+import { awsClientConfig } from "./aws-config";
 
-// Credentials come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY in .env.local
-export const cognito = new CognitoIdentityProviderClient({ region: process.env.AWS_REGION });
+export const cognito = new CognitoIdentityProviderClient(awsClientConfig);
 
 export const CLIENT_ID = process.env.COGNITO_CLIENT_ID as string;
 
