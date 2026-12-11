@@ -19,16 +19,16 @@ export interface PublicUser {
   id: string;
   email: string;
   name: string;
-  role: Role;
-  farmName?: string;
+  role: "consumer";
 }
 
+// Email accounts are always buyers now. Selling happens only through the seller passcode,
+// so an old "vendor" profile in the table no longer gives anyone seller access.
 export const toPublicUser = (p: UserProfile): PublicUser => ({
   id: p.userId,
   email: p.email,
   name: p.name,
-  role: p.role,
-  farmName: p.farmName,
+  role: "consumer",
 });
 
 export async function getProfile(userId: string): Promise<UserProfile | null> {

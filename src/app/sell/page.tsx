@@ -1,11 +1,12 @@
-// src/app/sell/page.tsx: the seller's dashboard
+// src/app/sell/page.tsx: the seller's dashboard (Farmly LTD, the one seller)
 "use client";
 
 import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import {
-  ChartBar, Plant, Receipt, ChatCircleText, UploadSimple, PencilSimple, Trash, X, Star, Info,
+  ChartBar, Plant, Receipt, ChatCircleText, UploadSimple, PencilSimple, Trash, X, Star, Info, MapPin,
 } from "@phosphor-icons/react";
 import toast from "react-hot-toast";
 import { useApp, type Product } from "@/app/context/AppContext";
@@ -16,6 +17,8 @@ import {
   btnPrimary, btnQuiet, card, field, EmptyState, ProductThumb, StatusPill, formatDate,
 } from "@/components/dashboard/bits";
 import type { MonthPoint } from "@/components/dashboard/SalesChart";
+import { escrowOf, escrowTotals } from "@/lib/escrow";
+import { ORIGIN } from "@/lib/locations";
 import { scrollToId } from "@/lib/scroll";
 import { cn, formatNaira } from "@/lib/utils";
 
@@ -35,19 +38,19 @@ const emptyForm = {
   name: "",
   price: "",
   stockUnit: "Crate",
-  location: "",
   description: "",
   imageUrl: "",
   isCluster: false,
   isClearance: false,
 };
 
-// Shown wherever orders appear, until orders are linked to the shop that sold them
-const ALL_ORDERS_NOTE = "For now this shows every order on Farmly. Soon it will show only orders for your produce.";
+const ESCROW_NOTE =
+  "When a buyer pays, the money is held in escrow. After Farmly confirms the order arrived in good condition, it moves to your income.";
 
 function SellDashboard() {
-  const { userId, vendorName, products, addProduct, updateProduct, deleteProduct, orders, reviews } = useApp();
+  const { vendorName, products, addProduct, updateProduct, deleteProduct, orders, reviews, logout } = useApp();
   const { ready } = useRequireAuth("vendor");
+  const router = useRouter();
   const [tab, setTab] = useTabParam(TABS, "overview");
 
   const [form, setForm] = useState(emptyForm);
@@ -56,16 +59,9 @@ function SellDashboard() {
   const [uploading, setUploading] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Products from before shops had owners have no vendorId; show them so a seller can claim them by editing
-  const myProducts = useMemo(
-    () => products.filter((p) => !p.vendorId || p.vendorId === userId),
-    [products, userId]
-  );
+  const { held, released, heldCount } = escrowTotals(orders);
 
-  const totalValue = orders.reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
-  const avgRating = reviews.length ? reviews.reduce((s, r) => s + Number(r.stars), 0) / reviews.length : 0;
-
-  // Order value for each of the last 6 months, worked out from real orders
+  // Income for each of the last 6 months: only money the admin has already released to the seller
   const months = useMemo<MonthPoint[]>(() => {
     const now = new Date();
     const list = Array.from({ length: 6 }, (_, i) => {
@@ -73,7 +69,8 @@ function SellDashboard() {
       return { key: `${d.getFullYear()}-${d.getMonth()}`, month: d.toLocaleString("en-GB", { month: "short" }), amount: 0, orders: 0 };
     });
     for (const o of orders) {
-      const d = new Date(o.date);
+      if (escrowOf(o) !== "released") continue;
+      const d = new Date(o.releasedAt ?? o.date);
       if (Number.isNaN(d.getTime())) continue;
       const bucket = list.find((m) => m.key === `${d.getFullYear()}-${d.getMonth()}`);
       if (bucket) {
@@ -83,7 +80,7 @@ function SellDashboard() {
     }
     return list.map(({ month, amount, orders: count }) => ({ month, amount, orders: count }));
   }, [orders]);
-  const hasRecentOrders = months.some((m) => m.orders > 0);
+  const hasIncome = months.some((m) => m.orders > 0);
 
   if (!ready) {
     return <p className="grid min-h-[60dvh] place-items-center text-muted">Loading your shop...</p>;
@@ -91,7 +88,7 @@ function SellDashboard() {
 
   const tabs: DashTab<Tab>[] = [
     { id: "overview", label: "Overview", icon: ChartBar },
-    { id: "produce", label: "My produce", icon: Plant, count: myProducts.length },
+    { id: "produce", label: "My produce", icon: Plant, count: products.length },
     { id: "orders", label: "Orders", icon: Receipt, count: orders.length },
     { id: "reviews", label: "Reviews", icon: ChatCircleText, count: reviews.length },
   ];
@@ -115,13 +112,18 @@ function SellDashboard() {
       name: p.name,
       price: String(p.price),
       stockUnit: p.stockUnit || "Crate",
-      location: p.location || "",
       description: p.description || "",
       imageUrl: p.image || "",
       isCluster: !!p.isCluster,
       isClearance: p.tag === "distress",
     });
     setTimeout(() => scrollToId("product-form"), 50);
+  };
+
+  const handleLogout = async () => {
+    router.push("/");
+    await logout();
+    toast.success("You're logged out");
   };
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -154,7 +156,6 @@ function SellDashboard() {
     const price = Number(form.price);
     if (!form.name.trim()) return void toast.error("Enter the product name.");
     if (!(price > 0)) return void toast.error("Enter a price above ₦0.");
-    if (!form.location.trim()) return void toast.error("Enter where the produce is sent from.");
 
     setSaving(true);
     try {
@@ -163,7 +164,7 @@ function SellDashboard() {
         name: form.name.trim(),
         price,
         stockUnit: form.stockUnit.trim() || "Crate",
-        location: form.location.trim(),
+        location: ORIGIN.name, // all produce ships from one place for now
         description: form.description.trim(),
         image: form.imageUrl,
         isCluster: form.isCluster,
@@ -212,22 +213,23 @@ function SellDashboard() {
   };
 
   const stats = [
-    { label: "Products listed", value: String(myProducts.length) },
+    { label: "Income received", value: formatNaira(released) },
+    { label: "Waiting in escrow", value: formatNaira(held), hint: heldCount ? `${heldCount} order${heldCount === 1 ? "" : "s"}` : undefined },
     { label: "Orders", value: String(orders.length) },
-    { label: "Order value", value: formatNaira(totalValue) },
-    { label: "Average rating", value: avgRating ? `${avgRating.toFixed(1)} of 5` : "No reviews yet" },
+    { label: "Products listed", value: String(products.length) },
   ];
 
   return (
     <main className="mx-auto w-full max-w-6xl px-5 pb-10 pt-4 md:pt-8">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl font-extrabold tracking-tight md:text-4xl">{vendorName || "Your shop"}</h1>
-          <p className="mt-1 text-muted">Manage your produce, orders and reviews.</p>
+          <h1 className="font-display text-3xl font-extrabold tracking-tight md:text-4xl">{vendorName || "Farmly LTD"}</h1>
+          <p className="mt-1 text-muted">Manage your produce, orders and income.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href="/" className={btnQuiet}>View the store</Link>
           <button type="button" onClick={startNew} className={btnPrimary}>Add a product</button>
+          <button type="button" onClick={handleLogout} className={btnQuiet}>Log out</button>
         </div>
       </header>
 
@@ -244,19 +246,24 @@ function SellDashboard() {
                 <div key={s.label} className={cn(card, "p-5")}>
                   <dt className="text-sm font-semibold text-muted">{s.label}</dt>
                   <dd className="mt-2 font-display text-2xl font-extrabold tabular-nums md:text-3xl">{s.value}</dd>
+                  {s.hint && <p className="mt-1 text-xs text-muted">{s.hint}</p>}
                 </div>
               ))}
             </dl>
 
+            <p className="flex items-start gap-2 rounded-2xl bg-surface-2 px-4 py-3 text-sm text-muted">
+              <Info size={18} weight="duotone" className="mt-0.5 shrink-0 text-leaf" /> {ESCROW_NOTE}
+            </p>
+
             <div className={cn(card, "p-5 md:p-6")}>
-              <h2 className="font-display text-xl font-bold">Order value by month</h2>
-              <p className="mt-1 text-sm text-muted">The last 6 months. {ALL_ORDERS_NOTE}</p>
+              <h2 className="font-display text-xl font-bold">Income by month</h2>
+              <p className="mt-1 text-sm text-muted">The last 6 months. Only money that has already been released to you.</p>
               <div className="mt-5">
-                {hasRecentOrders ? (
+                {hasIncome ? (
                   <SalesChart data={months} />
                 ) : (
-                  <p className="grid h-40 place-items-center rounded-2xl bg-surface-2 text-sm text-muted">
-                    No orders in the last 6 months yet.
+                  <p className="grid h-40 place-items-center rounded-2xl bg-surface-2 px-4 text-center text-sm text-muted">
+                    No income released yet.
                   </p>
                 )}
               </div>
@@ -293,10 +300,10 @@ function SellDashboard() {
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="p-location" className="mb-1.5 block text-sm font-semibold">Sent from</label>
-                <input id="p-location" className={field} placeholder="e.g. Ogbomosho" value={form.location} onChange={(e) => set("location", e.target.value)} />
-              </div>
+              <p className="flex items-center gap-2 rounded-2xl bg-surface-2 px-4 py-3 text-sm text-muted">
+                <MapPin size={18} weight="duotone" className="shrink-0 text-leaf" />
+                All produce ships from {ORIGIN.name} for now.
+              </p>
 
               <div>
                 <label htmlFor="p-desc" className="mb-1.5 block text-sm font-semibold">
@@ -355,11 +362,11 @@ function SellDashboard() {
             </form>
 
             <div className="lg:col-span-3">
-              {myProducts.length === 0 ? (
+              {products.length === 0 ? (
                 <EmptyState icon={Plant} title="No products yet" text="Fill in the form to list your first product. Buyers see it as soon as you save." />
               ) : (
                 <ul className="space-y-3">
-                  {myProducts.map((p) => (
+                  {products.map((p) => (
                     <li
                       key={p.id}
                       className={cn(card, "flex items-center gap-4 p-3 pr-4", editingId === p.id && "border-harvest")}
@@ -410,7 +417,7 @@ function SellDashboard() {
         {tab === "orders" && (
           <div className="space-y-3">
             <p className="flex items-start gap-2 rounded-2xl bg-surface-2 px-4 py-3 text-sm text-muted">
-              <Info size={18} weight="duotone" className="mt-0.5 shrink-0 text-leaf" /> {ALL_ORDERS_NOTE}
+              <Info size={18} weight="duotone" className="mt-0.5 shrink-0 text-leaf" /> {ESCROW_NOTE}
             </p>
             {orders.length === 0 ? (
               <EmptyState icon={Receipt} title="No orders yet" text="When buyers check out, their orders show up here." />
@@ -418,19 +425,32 @@ function SellDashboard() {
               <ul className="space-y-3">
                 {[...orders]
                   .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-                  .map((o) => (
-                    <li key={o.id} className={cn(card, "flex flex-wrap items-start justify-between gap-3 p-5")}>
-                      <div className="min-w-0">
-                        <p className="text-sm text-muted">Order {o.id}, {formatDate(o.date)}</p>
-                        <p className="mt-1 font-semibold">{o.items}</p>
-                        <p className="mt-0.5 text-sm text-muted">Bought by {o.buyer}</p>
-                      </div>
-                      <div className="text-right">
-                        <p className="font-display text-xl font-extrabold tabular-nums">{formatNaira(Number(o.amount))}</p>
-                        <div className="mt-1"><StatusPill status={o.status} /></div>
-                      </div>
-                    </li>
-                  ))}
+                  .map((o) => {
+                    const isReleased = escrowOf(o) === "released";
+                    return (
+                      <li key={o.id} className={cn(card, "flex flex-wrap items-start justify-between gap-3 p-5")}>
+                        <div className="min-w-0">
+                          <p className="text-sm text-muted">Order {o.id}, {formatDate(o.date)}</p>
+                          <p className="mt-1 font-semibold">{o.items}</p>
+                          <p className="mt-0.5 text-sm text-muted">
+                            Bought by {o.buyer}{o.dropoffName ? `, collecting at ${o.dropoffName}` : ""}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="font-display text-xl font-extrabold tabular-nums">{formatNaira(Number(o.amount))}</p>
+                          <div className="mt-1 flex flex-wrap justify-end gap-1.5">
+                            <StatusPill status={o.status} />
+                            <span className={cn(
+                              "inline-block rounded-full px-3 py-1 text-xs font-bold",
+                              isReleased ? "bg-leaf/15 text-leaf" : "bg-surface-2 text-muted"
+                            )}>
+                              {isReleased ? "Paid to you" : "In escrow"}
+                            </span>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
               </ul>
             )}
           </div>

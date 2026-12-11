@@ -10,6 +10,7 @@ import {
   Storefront,
   CaretDown,
   Moon,
+  ShieldCheck,
   ShoppingCartSimple,
   SignOut,
   SquaresFour,
@@ -28,9 +29,7 @@ const sectionLinks = [
 ];
 
 export default function Navbar() {
-  const {
-    theme, setTheme, userRole, userName, vendorName, cart, setShowVendorLoginModal, logout,
-  } = useApp();
+  const { theme, setTheme, userRole, userName, vendorName, cart, logout } = useApp();
   const { openCart } = useUI();
   const router = useRouter();
   const pathname = usePathname();
@@ -45,9 +44,20 @@ export default function Navbar() {
 
   const isDark = theme === "dark";
   const isGuest = userRole === "guest";
+  const isStaff = userRole === "vendor" || userRole === "admin";
   const cartCount = cart.reduce((acc, item) => acc + item.quantity, 0);
   const displayName = (userRole === "vendor" && vendorName ? vendorName : userName) || "Farmly user";
   const initials = displayName.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2);
+
+  // Where the account menu's main link goes, depending on who is logged in
+  const dash =
+    userRole === "vendor"
+      ? { href: "/sell", label: "My shop", Icon: Storefront }
+      : userRole === "admin"
+        ? { href: "/admin", label: "Admin dashboard", Icon: ShieldCheck }
+        : { href: "/account", label: "My orders", Icon: SquaresFour };
+  const roleLine =
+    userRole === "vendor" ? "Selling on Farmly" : userRole === "admin" ? "Farmly admin" : "Shopping on Farmly";
 
   // Close the account menu on outside click or Escape
   useEffect(() => {
@@ -69,11 +79,6 @@ export default function Navbar() {
       e.preventDefault();
       scrollToId(id);
     }
-  };
-
-  const handleStartSelling = () => {
-    setMenuOpen(false);
-    setShowVendorLoginModal(true);
   };
 
   const handleLogout = async () => {
@@ -135,22 +140,12 @@ export default function Navbar() {
             </li>
           ))}
           <li>
-            {userRole === "consumer" ? (
-              <button
-                type="button"
-                onClick={handleStartSelling}
-                className="ml-1 block rounded-full px-4 py-2 text-sm font-semibold text-harvest-deep transition-colors hover:bg-harvest/10"
-              >
-                Sell on Farmly
-              </button>
-            ) : (
-              <Link
-                href={userRole === "vendor" ? "/sell" : "/login?mode=signup&role=vendor&next=%2Fsell"}
-                className="ml-1 block rounded-full px-4 py-2 text-sm font-semibold text-harvest-deep transition-colors hover:bg-harvest/10"
-              >
-                Sell on Farmly
-              </Link>
-            )}
+            <Link
+              href={userRole === "vendor" ? "/sell" : userRole === "admin" ? "/admin" : "/staff"}
+              className="ml-1 block rounded-full px-4 py-2 text-sm font-semibold text-harvest-deep transition-colors hover:bg-harvest/10"
+            >
+              {userRole === "admin" ? "Admin" : "Sell on Farmly"}
+            </Link>
           </li>
         </ul>
 
@@ -175,29 +170,31 @@ export default function Navbar() {
             </AnimatePresence>
           </button>
 
-          {/* Cart (desktop; on phones it lives in the bottom tab bar) */}
-          <button
-            type="button"
-            onClick={openCart}
-            aria-label={`Open basket, ${cartCount} item${cartCount === 1 ? "" : "s"}`}
-            className="relative hidden h-10 w-10 place-items-center rounded-full text-ink transition-colors hover:bg-surface-2 md:grid"
-          >
-            <ShoppingCartSimple size={21} weight="duotone" />
-            <AnimatePresence>
-              {cartCount > 0 && (
-                <motion.span
-                  key={cartCount}
-                  initial={{ scale: 0.4, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  exit={{ scale: 0.4, opacity: 0 }}
-                  transition={{ type: "spring", stiffness: 500, damping: 22 }}
-                  className="absolute -right-0.5 -top-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-harvest px-1 text-[11px] font-bold text-on-harvest"
-                >
-                  {cartCount}
-                </motion.span>
-              )}
-            </AnimatePresence>
-          </button>
+          {/* Basket (desktop; on phones it lives in the bottom tab bar). Staff accounts can't shop. */}
+          {!isStaff && (
+            <button
+              type="button"
+              onClick={openCart}
+              aria-label={`Open basket, ${cartCount} item${cartCount === 1 ? "" : "s"}`}
+              className="relative hidden h-10 w-10 place-items-center rounded-full text-ink transition-colors hover:bg-surface-2 md:grid"
+            >
+              <ShoppingCartSimple size={21} weight="duotone" />
+              <AnimatePresence>
+                {cartCount > 0 && (
+                  <motion.span
+                    key={cartCount}
+                    initial={{ scale: 0.4, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.4, opacity: 0 }}
+                    transition={{ type: "spring", stiffness: 500, damping: 22 }}
+                    className="absolute -right-0.5 -top-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-harvest px-1 text-[11px] font-bold text-on-harvest"
+                  >
+                    {cartCount}
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </button>
+          )}
 
           {isGuest ? (
             <Link
@@ -237,42 +234,19 @@ export default function Navbar() {
                   >
                     <div className="px-3 pb-3 pt-2">
                       <p className="truncate font-display text-base font-bold text-ink">{displayName}</p>
-                      <p className="text-sm text-muted">
-                        {userRole === "vendor" ? "Selling on Farmly" : "Shopping on Farmly"}
-                      </p>
+                      <p className="text-sm text-muted">{roleLine}</p>
                     </div>
                     <div className="h-px bg-line" />
                     <div className="mt-2 space-y-0.5">
                       <Link
                         role="menuitem"
-                        href="/account"
+                        href={dash.href}
                         onClick={() => setMenuOpen(false)}
                         className="flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-semibold text-ink hover:bg-surface-2"
                       >
-                        <SquaresFour size={18} weight="duotone" className="text-leaf" />
-                        My orders
+                        <dash.Icon size={18} weight="duotone" className="text-leaf" />
+                        {dash.label}
                       </Link>
-                      {userRole === "vendor" ? (
-                        <Link
-                          role="menuitem"
-                          href="/sell"
-                          onClick={() => setMenuOpen(false)}
-                          className="flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-semibold text-ink hover:bg-surface-2"
-                        >
-                          <Storefront size={18} weight="duotone" className="text-harvest-deep" />
-                          My shop
-                        </Link>
-                      ) : (
-                        <button
-                          role="menuitem"
-                          type="button"
-                          onClick={handleStartSelling}
-                          className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-sm font-semibold text-ink hover:bg-surface-2"
-                        >
-                          <Storefront size={18} weight="duotone" className="text-harvest-deep" />
-                          Start selling
-                        </button>
-                      )}
                       <button
                         role="menuitem"
                         type="button"

@@ -92,7 +92,7 @@ export default function Home() {
 
   // Guest tapped "Add to basket" → logged in → came back with ?add=<id>: finish the job
   useEffect(() => {
-    if (userRole === "guest" || products.length === 0 || handledAdd.current) return;
+    if (userRole !== "consumer" || products.length === 0 || handledAdd.current) return;
     const id = new URLSearchParams(window.location.search).get("add");
     if (!id) return;
     handledAdd.current = true;
@@ -146,6 +146,11 @@ export default function Home() {
       router.push(loginHref(`/?add=${p.id}`));
       return;
     }
+    // The seller and the admin can't shop. They log out and log in as a buyer first.
+    if (userRole === "vendor" || userRole === "admin") {
+      toast.error("Log out of this account and log in as a buyer to shop.");
+      return;
+    }
     addToCart(p);
     toast.success(`${p.name} added to basket`);
   };
@@ -183,7 +188,7 @@ export default function Home() {
           </div>
         </div>
         <h4 className="font-bold text-sm truncate mt-3">{p.name}</h4>
-        <p className="text-[11px] text-zinc-400 truncate mt-0.5 flex items-center gap-1"><MapPin className="w-3 h-3 text-emerald-500" /> {p.location || "Ogbomosho Farm Complex"}</p>
+        <p className="text-[11px] text-zinc-400 truncate mt-0.5 flex items-center gap-1"><MapPin className="w-3 h-3 text-emerald-500" /> {p.location || "Ipata Market"}</p>
         <div className="flex flex-col gap-2 mt-3 pt-2 border-t dark:border-emerald-950/20">
           <span className="font-mono font-black text-emerald-500 text-sm">
             ₦{p.price.toLocaleString()}
@@ -240,10 +245,10 @@ export default function Home() {
 
           <div className="flex justify-center gap-4 pt-2">
             <Link
-              href={userRole === "guest" ? "/login" : userRole === "vendor" ? "/sell" : "/account"}
+              href={userRole === "guest" ? "/login" : userRole === "vendor" ? "/sell" : userRole === "admin" ? "/admin" : "/account"}
               className="bg-emerald-600 hover:bg-emerald-700 px-8 py-4 rounded-xl text-white text-sm font-bold shadow-lg shadow-emerald-500/10"
             >
-              {userRole === "guest" ? "Log in or sign up" : userRole === "vendor" ? "Go to my shop" : "Go to my account"} <ArrowRight className="w-4 h-4 inline-block ml-1" />
+              {userRole === "guest" ? "Log in or sign up" : userRole === "vendor" ? "Go to my shop" : userRole === "admin" ? "Go to admin" : "Go to my account"} <ArrowRight className="w-4 h-4 inline-block ml-1" />
             </Link>
           </div>
         </section>
